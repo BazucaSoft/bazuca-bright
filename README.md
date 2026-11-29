@@ -1,6 +1,6 @@
 # Bazuca Bright
 
-The Mac's brightness and volume keys for external monitors — a lightweight alternative to Lunar/MonitorControl.
+The Mac's brightness and volume keys for external monitors — an alternative to Lunar and MonitorControl.
 
 ## Features
 
