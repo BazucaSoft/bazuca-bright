@@ -161,6 +161,7 @@ private func startTap() -> Bool {
     let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                               eventsOfInterest: CGEventMask(1 << 14),  // system-defined (special keys) only
                               callback: { _, type, event, _ in
+        tapProven = true
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
@@ -170,7 +171,44 @@ private func startTap() -> Bool {
     guard let t else { return false }
     tap = t
     CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
+    watchTap()
     return true
+}
+
+// Safety net for the clicks: an active tap without a real Accessibility permission makes WindowServer drop every
+// system-defined event, mouse buttons included, and the checks above said yes wrongly twice (2026-11-28 and 11-29).
+// Every mouse click also produces a system-defined event, so the first click after the tap starts proves it works.
+// Until then, a click the system saw but the tap didn't means the tap is swallowing them: it is removed at once.
+private var tapProven = false
+private var tapWatch: Timer?
+
+private func watchTap() {
+    tapProven = false
+    let started = Date()
+    tapWatch?.invalidate()
+    let t = Timer(timeInterval: 0.5, repeats: true) { _ in
+        if tapProven { tapWatch?.invalidate(); tapWatch = nil; return }
+        let buttons: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let sinceClick = buttons.flatMap { b in [CGEventSourceStateID.hidSystemState, .combinedSessionState]
+            .map { CGEventSource.secondsSinceLastEventType($0, eventType: b) } }.min() ?? .infinity
+        // A click after the tap started, long enough ago that the tap should have seen it.
+        guard sinceClick < Date().timeIntervalSince(started), sinceClick > 0.3 else { return }
+        removeTap()
+        note("The keys tap was swallowing mouse clicks (Accessibility not really granted): removed it. "
+            + "Allow Bazuca Bright in System Settings → Privacy & Security → Accessibility.")
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+    RunLoop.main.add(t, forMode: .common)
+    tapWatch = t
+}
+
+private func removeTap() {
+    tapWatch?.invalidate()
+    tapWatch = nil
+    guard let t = tap else { return }
+    CGEvent.tapEnable(tap: t, enable: false)
+    CFMachPortInvalidate(t)
+    tap = nil
 }
 
 /// The permission answer is cached for the life of the process, so a change in System Settings is only seen
