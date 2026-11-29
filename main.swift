@@ -185,7 +185,7 @@ private func relaunch() {
 
 func runDaemon() {
     // launchd can't put "~" in the bundled plist's StandardErrorPath, so the log is opened here.
-    if isatty(STDERR_FILENO) == 0 { freopen(logPath, "a", stderr) }
+    if isatty(STDERR_FILENO) == 0 { freopen(logPath, "a", stderr); setvbuf(stderr, nil, _IOLBF, 0) }  // freopen makes it fully buffered
     try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
     let lock = open(lockPath, O_CREAT | O_RDWR, 0o644)
     guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { note("bright is already running."); exit(1) }
