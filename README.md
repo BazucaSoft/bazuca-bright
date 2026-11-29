@@ -44,4 +44,4 @@ your certificate so the permissions survive rebuilds.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). © 2026 Bazuca Soft.
+MIT — see [LICENSE](LICENSE). © 2026 Francisco Pedroso (Bazuca Soft).

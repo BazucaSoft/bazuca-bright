@@ -1,5 +1,5 @@
 # Builds "Bazuca Bright.app" (one universal binary for Apple silicon and Intel, macOS 12+), installs it in
-# /Applications and starts it at login.
+# /Applications and starts it at login. `make zip` makes Bazuca-Bright.zip for a GitHub release instead.
 # The bundle is put together in a new folder and moved into place: rewriting the binary in place makes the
 # kernel kill the next launch (cached signature no longer matches, OS_REASON_CODESIGNING).
 # Personal settings go in local.mk (not in git), for example:
@@ -11,6 +11,7 @@ ID = com.bazucasoft.bright
 EXE = Bazuca Bright
 APP = /Applications/Bazuca Bright.app
 TMP = $(NAME).app.tmp
+ZIP = Bazuca-Bright.zip
 SIGN = -
 SWIFTC = swiftc -O -swift-version 5
 -include local.mk
@@ -18,8 +19,19 @@ SWIFTC = swiftc -O -swift-version 5
 # otherwise ~/Library/LaunchAgents.
 RESTART = "$(APP)/Contents/MacOS/$(EXE)" install
 
+install: bundle
+	rm -rf "$(APP)" && mv $(TMP) "$(APP)"
+	$(RESTART)
+
+# The app for a GitHub release, always ad-hoc signed: $(ZIP)
+zip:
+	$(MAKE) bundle SIGN=-
+	rm -rf zip.tmp && mkdir zip.tmp && mv $(TMP) "zip.tmp/$(EXE).app"
+	ditto -c -k --keepParent "zip.tmp/$(EXE).app" $(ZIP)
+	rm -rf zip.tmp
+
 # actool resolves relative paths against the folder it first ran in, hence $(CURDIR).
-install:
+bundle:
 	rm -rf $(TMP) && mkdir -p $(TMP)/Contents/MacOS $(TMP)/Contents/Resources $(TMP)/Contents/Library/LaunchAgents
 	$(SWIFTC) -target arm64-apple-macos12.0 -o $(TMP)/arm64 *.swift
 	$(SWIFTC) -target x86_64-apple-macos12.0 -o $(TMP)/x86_64 *.swift
@@ -27,12 +39,11 @@ install:
 	rm $(TMP)/arm64 $(TMP)/x86_64
 	strip -x "$(TMP)/Contents/MacOS/$(EXE)"
 	cp Info.plist $(TMP)/Contents/
+	cp LICENSE $(TMP)/Contents/Resources/
 	xcrun actool $(CURDIR)/$(NAME).icon --compile $(CURDIR)/$(TMP)/Contents/Resources --platform macosx --minimum-deployment-target 12.0 \
 		--app-icon $(NAME) --output-partial-info-plist $(CURDIR)/$(TMP)/icon.plist >/dev/null && rm $(TMP)/icon.plist
 	cp launchd.plist $(TMP)/Contents/Library/LaunchAgents/$(ID).plist
 	codesign -s "$(SIGN)" -f $(TMP)
-	rm -rf "$(APP)" && mv $(TMP) "$(APP)"
-	$(RESTART)
 
 other:
 	@[ -n "$(OTHER)" ] || { echo "Set OTHER = user@host in local.mk"; exit 1; }
@@ -41,6 +52,6 @@ other:
 	ssh $(OTHER) 'rm -rf "$(APP)" && mv /Applications/$(TMP) "$(APP)" && { $(RESTART); }'
 
 clean:
-	rm -rf $(TMP)
+	rm -rf $(TMP) zip.tmp $(ZIP)
 
-.PHONY: install other clean
+.PHONY: install zip bundle other clean
