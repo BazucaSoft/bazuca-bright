@@ -1,0 +1,46 @@
+# Builds "Bazuca Bright.app" (one universal binary for Apple silicon and Intel, macOS 12+), installs it in
+# /Applications and starts it at login.
+# The bundle is put together in a new folder and moved into place: rewriting the binary in place makes the
+# kernel kill the next launch (cached signature no longer matches, OS_REASON_CODESIGNING).
+# Personal settings go in local.mk (not in git), for example:
+#   SIGN = Apple Development          sign with your certificate (Xcode › Settings › Apple Accounts); with the
+#                                     default ad-hoc signature macOS asks for the permissions again after every build
+#   OTHER = user@other-mac.local      `make other` copies the installed app to that Mac and restarts it there
+NAME = bright
+ID = com.bazucasoft.bright
+EXE = Bazuca Bright
+APP = /Applications/Bazuca Bright.app
+TMP = $(NAME).app.tmp
+SIGN = -
+SWIFTC = swiftc -O -swift-version 5
+-include local.mk
+# `install` (re)registers the login item: from inside the app on macOS 13+ when signed with a certificate,
+# otherwise ~/Library/LaunchAgents.
+RESTART = "$(APP)/Contents/MacOS/$(EXE)" install
+
+# actool resolves relative paths against the folder it first ran in, hence $(CURDIR).
+install:
+	rm -rf $(TMP) && mkdir -p $(TMP)/Contents/MacOS $(TMP)/Contents/Resources $(TMP)/Contents/Library/LaunchAgents
+	$(SWIFTC) -target arm64-apple-macos12.0 -o $(TMP)/arm64 *.swift
+	$(SWIFTC) -target x86_64-apple-macos12.0 -o $(TMP)/x86_64 *.swift
+	lipo -create -output "$(TMP)/Contents/MacOS/$(EXE)" $(TMP)/arm64 $(TMP)/x86_64
+	rm $(TMP)/arm64 $(TMP)/x86_64
+	strip -x "$(TMP)/Contents/MacOS/$(EXE)"
+	cp Info.plist $(TMP)/Contents/
+	xcrun actool $(CURDIR)/$(NAME).icon --compile $(CURDIR)/$(TMP)/Contents/Resources --platform macosx --minimum-deployment-target 12.0 \
+		--app-icon $(NAME) --output-partial-info-plist $(CURDIR)/$(TMP)/icon.plist >/dev/null && rm $(TMP)/icon.plist
+	cp launchd.plist $(TMP)/Contents/Library/LaunchAgents/$(ID).plist
+	codesign -s "$(SIGN)" -f $(TMP)
+	rm -rf "$(APP)" && mv $(TMP) "$(APP)"
+	$(RESTART)
+
+other:
+	@[ -n "$(OTHER)" ] || { echo "Set OTHER = user@host in local.mk"; exit 1; }
+	ssh $(OTHER) 'rm -rf /Applications/$(TMP)'
+	scp -rq "$(APP)" $(OTHER):/Applications/$(TMP)
+	ssh $(OTHER) 'rm -rf "$(APP)" && mv /Applications/$(TMP) "$(APP)" && { $(RESTART); }'
+
+clean:
+	rm -rf $(TMP)
+
+.PHONY: install other clean
