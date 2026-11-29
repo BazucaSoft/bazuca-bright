@@ -35,6 +35,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
         sync.isEnabled = macDisplay != nil && !externalDisplays.isEmpty
         menu.addItem(sync)
         menu.addItem(.separator())
+        let login = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+        login.target = self
+        login.state = startsAtLogin() ? .on : .off
+        menu.addItem(login)
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Bazuca Bright", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -60,6 +65,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
         if config.sync { rememberProportion() }
         config.save()
     }
+
+    @objc private func toggleLogin(_ mi: NSMenuItem) { setStartAtLogin(mi.state == .off) }
 
     @objc private func quit() { exit(0) }  // launchd only restarts on a crash
 }

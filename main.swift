@@ -188,7 +188,14 @@ func runDaemon() {
     if isatty(STDERR_FILENO) == 0 { freopen(logPath, "a", stderr); setvbuf(stderr, nil, _IOLBF, 0) }  // freopen makes it fully buffered
     try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
     let lock = open(lockPath, O_CREAT | O_RDWR, 0o644)
-    guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { note("bright is already running."); exit(1) }
+    // A copy that is handing over (see setStartAtLogin) may still hold the lock for a moment.
+    var locked = false
+    for _ in 0..<50 where lock >= 0 {
+        if flock(lock, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
+        usleep(100_000)
+    }
+    guard locked else { note("bright is already running."); exit(1) }
+    startAtLoginOnFirstOpen()
 
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -237,22 +244,7 @@ func run(_ path: String, _ args: [String]) -> Int32 {
 }
 
 func install() {
-    guard let exe = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { return }
-    if #available(macOS 13, *), signedWithTeam() {
-        // Registered from inside the app, Login Items shows it with the app's name and icon.
-        // Unregister first so a rebuilt app is the one that runs.
-        legacyUninstall()
-        let service = SMAppService.agent(plistName: "\(label).plist")
-        try? service.unregister()
-        do { try service.register() } catch { note("Could not register \(label): \(error)"); exit(1) }
-        if service.status == .requiresApproval {
-            print("Turn on Bazuca Bright in System Settings > General > Login Items.")
-            SMAppService.openSystemSettingsLoginItems()
-        }
-    } else {
-        unregisterAgent()
-        legacyInstall(exe)
-    }
+    guard enableStartAtLogin(), let exe = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { exit(1) }
     print("""
         Installed: bright starts now and at every login.
         The first time, macOS asks for Accessibility permission for \(exe) (brightness and volume keys).
@@ -260,7 +252,63 @@ func install() {
         """)
 }
 
-func legacyInstall(_ exe: String) {
+// MARK: - Start at login
+
+/// Started by launchd as the login item (not opened from Finder, Spotlight or Terminal).
+let isLoginItem = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == label
+
+/// Starts the app at every login, and now. Errors go to the log.
+@discardableResult
+func enableStartAtLogin() -> Bool {
+    guard let exe = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { return false }
+    if #available(macOS 13, *), signedWithTeam() {
+        // Registered from inside the app, Login Items shows it with the app's name and icon.
+        // Unregister first so a rebuilt app is the one that runs.
+        legacyUninstall()
+        let service = SMAppService.agent(plistName: "\(label).plist")
+        try? service.unregister()
+        do { try service.register() } catch { note("Could not register \(label): \(error)"); return false }
+        if service.status == .requiresApproval {
+            note("Turn on Bazuca Bright in System Settings > General > Login Items.")
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        return true
+    }
+    unregisterAgent()
+    return legacyInstall(exe)
+}
+
+func startsAtLogin() -> Bool {
+    if #available(macOS 13, *), signedWithTeam() { return SMAppService.agent(plistName: "\(label).plist").status == .enabled }
+    return FileManager.default.fileExists(atPath: plistPath)
+}
+
+/// The first time the app is opened (Finder, Spotlight) it also starts at every login, and the login item takes over.
+func startAtLoginOnFirstOpen() {
+    let flag = configDir + "/opened"
+    guard !isLoginItem, isatty(STDIN_FILENO) == 0, !FileManager.default.fileExists(atPath: flag) else { return }
+    FileManager.default.createFile(atPath: flag, contents: nil)
+    if enableStartAtLogin(), startsAtLogin() { prepareToQuit(); exit(0) }
+}
+
+/// Removing the login item also stops the process it started, so the running copy hands over: to the login item
+/// when turning it on, to a new copy of the app when turning it off.
+func setStartAtLogin(_ on: Bool) {
+    if on {
+        if enableStartAtLogin(), startsAtLogin() { prepareToQuit(); exit(0) }
+        return
+    }
+    let open = NSWorkspace.OpenConfiguration()
+    open.createsNewApplicationInstance = true
+    NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: open) { _, _ in
+        DispatchQueue.main.async { prepareToQuit(); uninstall(); exit(0) }
+    }
+}
+
+/// Before another copy takes over (see setStartAtLogin).
+func prepareToQuit() { config.save() }
+
+func legacyInstall(_ exe: String) -> Bool {
     let plist = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -277,12 +325,13 @@ func legacyInstall(_ exe: String) {
 
         """
     do { try plist.write(toFile: plistPath, atomically: true, encoding: .utf8) } catch {
-        note("Could not write \(plistPath): \(error)"); exit(1)
+        note("Could not write \(plistPath): \(error)"); return false
     }
     run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(label)"])
     guard run("/bin/launchctl", ["bootstrap", "gui/\(getuid())", plistPath]) == 0 else {
-        note("launchctl failed to load \(plistPath)."); exit(1)
+        note("launchctl failed to load \(plistPath)."); return false
     }
+    return true
 }
 
 func legacyUninstall() {

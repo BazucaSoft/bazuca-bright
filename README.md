@@ -21,13 +21,7 @@ macOS 12 or later, Apple silicon or Intel (one universal app).
 **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to "Bazuca Bright" (only the first time).
 4. Allow it in **System Settings › Privacy & Security › Accessibility** (it needs this to read the brightness and volume keys).
 
-To start it automatically at login, run once in Terminal:
-
-```sh
-"/Applications/Bazuca Bright.app/Contents/MacOS/Bazuca Bright" install
-```
-
-(`uninstall` removes it again.)
+The first time you open it, Bazuca Bright also starts at every login. To stop that, turn off **Start at Login** in the light bulb menu.
 
 Because the app isn't signed with a paid Apple certificate, macOS asks for the permissions again after each update.
 
