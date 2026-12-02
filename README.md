@@ -2,6 +2,8 @@
 
 The Mac's brightness and volume keys for external monitors — an alternative to Lunar and MonitorControl.
 
+![The Bazuca Bright menu: brightness for the built-in and external displays, and the external monitor's volume](screenshots/01-brightness-and-volume-sliders.webp)
+
 ## Features
 
 - Brightness keys change the display under the mouse cursor: the built-in screen or an external monitor (DDC/CI).
